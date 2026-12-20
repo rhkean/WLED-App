@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import kotlin.math.roundToInt
@@ -238,8 +239,8 @@ class DeviceListScreen(carContext: CarContext) :
             }
                 ?: carContext.getString(if (isOn) R.string.control_on else R.string.control_off)
         val color = if (isOn) carReadableColor(getColorFromDeviceState(state)) else OFF_COLOR
+        rowLines(device, state).forEach { row.addText(it) }
         return row
-            .addText(rowText(device, state))
             .setImage(
                 carContext.statusPicture(R.drawable.outline_power_settings_new_24, label, color),
                 Row.IMAGE_TYPE_LARGE,
@@ -281,20 +282,34 @@ class DeviceListScreen(carContext: CarContext) :
     }
 
     /**
-     * "Effect: … · Preset: … · Palette: …": the effect, the active preset (a running playlist rather than the preset it
-     * plays, "None" without one) and the palette. Names not read yet are left out.
+     * "Effect: … · Palette: …", then "Preset: …" or "Playlist: …" (a running playlist rather than the preset it
+     * plays) when one is active. The palette is "None" while the effect draws without one. Names not read yet are left
+     * out.
      */
-    private fun rowText(device: Device, state: State): String {
-        val id = state.selectedPlaylistId?.takeIf { it > 0 } ?: state.selectedPresetId?.takeIf { it > 0 }
-        val preset = id?.let { presetNames[device.macAddress]?.get(it) ?: "$it" }
-            ?: carContext.getString(R.string.car_preset_none)
-        val palette = state.segment?.firstOrNull()?.palette
-            ?.let { CarDeviceData.known(device).palettes?.getOrNull(it) }
-        return listOfNotNull(
+    private fun rowLines(device: Device, state: State): List<String> {
+        val segment = state.segment?.firstOrNull()
+        val effect = segment?.effect
+        val effectData = CarDeviceData.known(device).effectData
+        val usesNoPalette = effect != null && effectData != null &&
+            !effectUsesPalette(effect, effectData.getOrNull(effect))
+        val palette = if (usesNoPalette) {
+            carContext.getString(R.string.car_palette_none)
+        } else {
+            segment?.palette?.let { CarDeviceData.known(device).palettes?.getOrNull(it) }
+        }
+        val looks = listOfNotNull(
             effectText(device, state)?.let { carContext.getString(R.string.car_text_effect, it) },
-            carContext.getString(R.string.car_text_preset, preset),
             palette?.let { carContext.getString(R.string.car_text_palette, it) },
         ).joinToString(carContext.getString(R.string.car_text_separator))
+        val id = state.selectedPlaylistId?.takeIf { it > 0 } ?: state.selectedPresetId?.takeIf { it > 0 }
+        val preset = id?.let {
+            // The broadcast sends a running playlist as the preset: the saved presets tell playlists apart
+            val isPlaylist = it == state.selectedPlaylistId ||
+                (CarDeviceData.known(device).presets?.get("$it") as? JsonObject)?.containsKey("playlist") == true
+            val name = presetNames[device.macAddress]?.get(it) ?: "$it"
+            carContext.getString(if (isPlaylist) R.string.car_text_playlist else R.string.car_text_preset, name)
+        }
+        return listOfNotNull(looks.takeIf { it.isNotEmpty() }, preset)
     }
 
     private fun effectText(device: Device, state: State): String? =
@@ -361,8 +376,8 @@ class DeviceListScreen(carContext: CarContext) :
     }
 
     /**
-     * Reads the preset, effect and palette names of a reachable [device] over one connection, when they are missing
-     * or its preset is new (a preset made after the names were read).
+     * Reads the preset, effect and palette names and the effects' metadata of a reachable [device] over one
+     * connection, when they are missing or its preset is new (a preset made after the names were read).
      */
     private fun readNamesIfNeeded(device: Device) {
         val mac = device.macAddress
@@ -370,7 +385,8 @@ class DeviceListScreen(carContext: CarContext) :
         val preset = state.selectedPresetId?.takeIf { it > 0 }
         val isNewPreset =
             preset != null && presetNames[mac]?.containsKey(preset) == false && namesReadFor[mac] != preset
-        val isMissing = mac !in presetNames || mac !in effectNames || CarDeviceData.known(device).palettes == null
+        val known = CarDeviceData.known(device)
+        val isMissing = mac !in presetNames || mac !in effectNames || known.palettes == null || known.effectData == null
         if (mac in readingNames || !(isMissing || isNewPreset)) return
         readingNames += mac
         namesReadFor[mac] = preset
@@ -380,6 +396,7 @@ class DeviceListScreen(carContext: CarContext) :
                     CarDeviceData.presets(connection, device)?.let { presetNames[mac] = it.presetNames() }
                     CarDeviceData.effects(connection, device)?.let { effectNames[mac] = it }
                     CarDeviceData.palettes(connection, device)
+                    CarDeviceData.effectData(connection, device)
                 }
             } finally {
                 readingNames -= mac

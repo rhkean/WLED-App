@@ -303,10 +303,13 @@
     <string name="car_color">Farbe</string>
     <string name="car_effect">Effekt</string>
     <string name="car_palette">Palette</string>
+    <string name="car_palette_not_used">Von diesem Effekt nicht verwendet</string>
+    <string name="car_palette_none">Keine</string>
     <string name="car_preset_title">Preset</string>
     <string name="car_preset_none">Keins</string>
     <string name="car_text_separator">" · "</string>
     <string name="car_text_preset">Preset: %1$s</string>
+    <string name="car_text_playlist">Playlist: %1$s</string>
     <string name="car_text_effect">Effekt: %1$s</string>
     <string name="car_text_palette">Palette: %1$s</string>
     <string name="car_text_brightness">%1$d%%</string>
